@@ -58,11 +58,16 @@ class CompanyDataEnhancer:
     
     def setup_logging(self):
         """Setup logging configuration."""
+        # Create logs directory path
+        base_dir = Path(__file__).parent.parent
+        log_file = base_dir / "logs" / "company_enhancement.log"
+        log_file.parent.mkdir(exist_ok=True)
+        
         logging.basicConfig(
             level=logging.INFO,
             format='%(asctime)s - %(levelname)s - %(message)s',
             handlers=[
-                logging.FileHandler('company_enhancement.log'),
+                logging.FileHandler(log_file),
                 logging.StreamHandler(sys.stdout)
             ]
         )

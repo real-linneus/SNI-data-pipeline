@@ -54,11 +54,16 @@ class CompanyAISummarizer:
     
     def setup_logging(self):
         """Setup logging configuration."""
+        # Create logs directory path
+        base_dir = Path(__file__).parent.parent
+        log_file = base_dir / "logs" / "ai_summarization.log"
+        log_file.parent.mkdir(exist_ok=True)
+        
         logging.basicConfig(
             level=logging.INFO,
             format='%(asctime)s - %(levelname)s - %(message)s',
             handlers=[
-                logging.FileHandler('ai_summarization.log'),
+                logging.FileHandler(log_file),
                 logging.StreamHandler(sys.stdout)
             ]
         )

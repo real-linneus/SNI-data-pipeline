@@ -191,9 +191,16 @@ def convert_csv_to_json(csv_file_path: str, output_dir: str = "website_data") ->
         logger.error(f"Error converting {csv_file_path}: {e}")
         raise
 
-def convert_all_csv_files(input_dir: str = "Cities_ai_summarized", output_dir: str = "website_data"):
+def convert_all_csv_files(input_dir: str = None, output_dir: str = None):
     """Convert all CSV files in the input directory."""
     logger = setup_logging()
+    
+    # Set default paths relative to project root
+    base_dir = Path(__file__).parent.parent
+    if input_dir is None:
+        input_dir = str(base_dir / "data" / "processed" / "Cities")
+    if output_dir is None:
+        output_dir = str(base_dir / "data" / "processed" / "website_data")
     
     input_path = Path(input_dir)
     if not input_path.exists():

@@ -68,11 +68,17 @@ class CompanyWebsiteFinder:
         
     def setup_logging(self):
         """Setup logging configuration."""
+        # Create logs directory path
+        from pathlib import Path
+        base_dir = Path(__file__).parent.parent
+        log_file = base_dir / "logs" / "website_finder.log"
+        log_file.parent.mkdir(exist_ok=True)
+        
         logging.basicConfig(
             level=logging.INFO,
             format='%(asctime)s - %(levelname)s - %(message)s',
             handlers=[
-                logging.FileHandler('website_finder.log'),
+                logging.FileHandler(log_file),
                 logging.StreamHandler()
             ]
         )

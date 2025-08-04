@@ -60,11 +60,16 @@ class ArboristServicesFilter:
     
     def setup_logging(self):
         """Setup logging configuration."""
+        # Create logs directory path
+        base_dir = Path(__file__).parent.parent
+        log_file = base_dir / "logs" / "arborist_services_filter.log"
+        log_file.parent.mkdir(exist_ok=True)
+        
         logging.basicConfig(
             level=logging.INFO,
             format='%(asctime)s - %(levelname)s - %(message)s',
             handlers=[
-                logging.FileHandler('arborist_services_filter.log'),
+                logging.FileHandler(log_file),
                 logging.StreamHandler(sys.stdout)
             ]
         )
@@ -72,7 +77,9 @@ class ArboristServicesFilter:
     
     def find_latest_filtered_file(self) -> Optional[str]:
         """Find the most recent filtered companies CSV file."""
-        csv_files = list(Path('.').glob('filtered_companies_*.csv'))
+        base_dir = Path(__file__).parent.parent
+        processed_dir = base_dir / "data" / "processed"
+        csv_files = list(processed_dir.glob('filtered_companies_*.csv'))
         if not csv_files:
             self.logger.error("No filtered companies CSV files found. Run filter_company_data.py first.")
             return None
@@ -257,18 +264,23 @@ class ArboristServicesFilter:
         
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         
+        # Create data/processed directory path
+        base_dir = Path(__file__).parent.parent
+        processed_dir = base_dir / "data" / "processed"
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        
         # Export to CSV
-        csv_file = f"{base_name}_{timestamp}.csv"
+        csv_file = processed_dir / f"{base_name}_{timestamp}.csv"
         export_df.to_csv(csv_file, index=False, encoding='utf-8-sig')
         self.logger.info(f"Arborist services companies ({len(available_columns)} columns) exported to {csv_file}")
         
         # Export to JSON
-        json_file = f"{base_name}_{timestamp}.json"
+        json_file = processed_dir / f"{base_name}_{timestamp}.json"
         export_df.to_json(json_file, orient='records', force_ascii=False, indent=2)
         self.logger.info(f"Arborist services companies exported to {json_file}")
         
         # Export statistics
-        stats_file = f"arborist_services_stats_{timestamp}.json"
+        stats_file = processed_dir / f"arborist_services_stats_{timestamp}.json"
         with open(stats_file, 'w', encoding='utf-8') as f:
             json.dump(self.stats, f, indent=2, ensure_ascii=False)
         self.logger.info(f"Statistics exported to {stats_file}")
@@ -308,8 +320,9 @@ class ArboristServicesFilter:
             return
         
         # Create Cities directory if it doesn't exist
-        cities_dir = Path('./Cities')
-        cities_dir.mkdir(exist_ok=True)
+        base_dir = Path(__file__).parent.parent
+        cities_dir = base_dir / "data" / "processed" / "Cities"
+        cities_dir.mkdir(parents=True, exist_ok=True)
         
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         

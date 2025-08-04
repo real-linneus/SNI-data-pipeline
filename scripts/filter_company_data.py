@@ -19,8 +19,10 @@ import sys
 class CompanyDataProcessor:
     def __init__(self):
         self.setup_logging()
-        self.scb_file = "scb_bulkfil_JE_20250721T061126_31.txt"
-        self.bolagsverket_file = "bolagsverket_bulkfil.txt"
+        # Update paths to use data/raw directory relative to project root
+        self.base_dir = Path(__file__).parent.parent
+        self.scb_file = self.base_dir / "data" / "raw" / "scb_bulkfil_JE_20250721T061126_31.txt"
+        self.bolagsverket_file = self.base_dir / "data" / "raw" / "bolagsverket_bulkfil.txt"
         
         # Define relevant juridiska former (legal forms)
         self.relevant_legal_forms = {
@@ -46,11 +48,16 @@ class CompanyDataProcessor:
     
     def setup_logging(self):
         """Setup logging configuration."""
+        # Create logs directory path
+        base_dir = Path(__file__).parent.parent
+        log_file = base_dir / "logs" / "company_data_processing.log"
+        log_file.parent.mkdir(exist_ok=True)
+        
         logging.basicConfig(
             level=logging.INFO,
             format='%(asctime)s - %(levelname)s - %(message)s',
             handlers=[
-                logging.FileHandler('company_data_processing.log'),
+                logging.FileHandler(log_file),
                 logging.StreamHandler(sys.stdout)
             ]
         )
@@ -323,18 +330,22 @@ class CompanyDataProcessor:
         
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         
+        # Create data/processed directory path
+        processed_dir = self.base_dir / "data" / "processed"
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        
         # Export to CSV
-        csv_file = f"{base_name}_{timestamp}.csv"
+        csv_file = processed_dir / f"{base_name}_{timestamp}.csv"
         df.to_csv(csv_file, index=False, encoding='utf-8-sig')
         self.logger.info(f"Data exported to {csv_file}")
         
         # Export to JSON
-        json_file = f"{base_name}_{timestamp}.json"
+        json_file = processed_dir / f"{base_name}_{timestamp}.json"
         df.to_json(json_file, orient='records', force_ascii=False, indent=2)
         self.logger.info(f"Data exported to {json_file}")
         
         # Export statistics
-        stats_file = f"processing_stats_{timestamp}.json"
+        stats_file = processed_dir / f"processing_stats_{timestamp}.json"
         with open(stats_file, 'w', encoding='utf-8') as f:
             json.dump(self.stats, f, indent=2, ensure_ascii=False)
         self.logger.info(f"Statistics exported to {stats_file}")
