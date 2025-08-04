@@ -66,6 +66,8 @@ class CompanyDataProcessor:
     def load_scb_data(self) -> pd.DataFrame:
         """Load and filter SCB data."""
         self.logger.info("Loading SCB data...")
+        self.logger.info(f"SCB file path: {self.scb_file}")
+        self.logger.info(f"SCB file exists: {self.scb_file.exists()}")
         
         try:
             # Read in chunks to handle large file
@@ -97,6 +99,8 @@ class CompanyDataProcessor:
     def load_bolagsverket_data(self) -> pd.DataFrame:
         """Load and filter Bolagsverket data."""
         self.logger.info("Loading Bolagsverket data...")
+        self.logger.info(f"Bolagsverket file path: {self.bolagsverket_file}")
+        self.logger.info(f"Bolagsverket file exists: {self.bolagsverket_file.exists()}")
         
         try:
             # Read in chunks

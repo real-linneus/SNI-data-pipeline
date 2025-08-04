@@ -28,8 +28,13 @@ def cleanup_outputs():
     files_removed = 0
     dirs_removed = 0
     
-    # File patterns to remove
-    file_patterns = [
+    # Get base directory (project root)
+    base_dir = Path(__file__).parent.parent
+    processed_dir = base_dir / "data" / "processed"
+    logs_dir = base_dir / "logs"
+    
+    # File patterns to remove from data/processed
+    processed_patterns = [
         # Main processing outputs
         'filtered_companies_*.csv',
         'filtered_companies_*.json',
@@ -42,29 +47,48 @@ def cleanup_outputs():
         'sni_81300_companies_*.csv',
         'sni_81300_companies_*.json',
         'sni_81300_stats_*.json',
-        
-        # Log files
+    ]
+    
+    # Log file patterns to remove from logs/
+    log_patterns = [
         'company_data_processing.log',
         'arborist_services_filter.log',
         'sni_81300_filter.log',
+        'ai_summarization.log',
+        'company_enhancement.log',
+        'website_finder.log',
     ]
     
-    # Remove files matching patterns
-    for pattern in file_patterns:
-        matching_files = glob.glob(pattern)
-        for file_path in matching_files:
-            try:
-                os.remove(file_path)
-                logger.info(f"Removed file: {file_path}")
-                files_removed += 1
-            except Exception as e:
-                logger.error(f"Failed to remove {file_path}: {e}")
+    # Remove files from data/processed directory
+    if processed_dir.exists():
+        for pattern in processed_patterns:
+            matching_files = list(processed_dir.glob(pattern))
+            for file_path in matching_files:
+                try:
+                    file_path.unlink()
+                    logger.info(f"Removed file: {file_path}")
+                    files_removed += 1
+                except Exception as e:
+                    logger.error(f"Failed to remove {file_path}: {e}")
+    
+    # Remove log files from logs directory
+    if logs_dir.exists():
+        for pattern in log_patterns:
+            matching_files = list(logs_dir.glob(pattern))
+            for file_path in matching_files:
+                try:
+                    file_path.unlink()
+                    logger.info(f"Removed log file: {file_path}")
+                    files_removed += 1
+                except Exception as e:
+                    logger.error(f"Failed to remove {file_path}: {e}")
     
     # Remove directories and all their contents
     directories_to_remove = [
-        Path('./Cities'),
-        Path('./Cities_enhanced'),
-        Path('./Cities_ai_summarized')
+        processed_dir / 'Cities',
+        processed_dir / 'Cities_enhanced', 
+        processed_dir / 'Cities_ai_summarized',
+        processed_dir / 'website_data'
     ]
     
     for dir_path in directories_to_remove:
