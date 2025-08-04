@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""
+CSV to JSON Converter for Directory Website
+Converts AI-summarized company CSV files to JSON format for Next.js website
+"""
+
+import pandas as pd
+import json
+import os
+import logging
+from pathlib import Path
+from typing import Dict, List, Any
+import re
+
+def setup_logging():
+    """Setup logging configuration."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s'
+    )
+    return logging.getLogger(__name__)
+
+def clean_city_name(city_name: str) -> str:
+    """Clean city name from encoding issues and normalize."""
+    # Handle encoding issues in city names
+    cleaned = city_name.replace('ï½', 'Å').replace('ï¿½', 'Å')
+    cleaned = cleaned.replace('ï¿½', 'Ä').replace('ï¿½', 'Ö')
+    return cleaned.strip()
+
+def parse_services(row: pd.Series) -> Dict[str, bool]:
+    """Parse service offerings from boolean columns."""
+    services = {
+        'trädfällning': bool(row.get('offers_trädfällning', False)),
+        'stubbfräsning': bool(row.get('offers_stubbfräsning', False)), 
+        'beskärning': bool(row.get('offers_beskärning', False)),
+        'häckklippning': bool(row.get('offers_häckklippning', False)),
+        'kostnadsfri_offert': bool(row.get('offers_kostnadsfri_offert', False))
+    }
+    return services
+
+def parse_contact_info(row: pd.Series) -> Dict[str, Any]:
+    """Parse contact information."""
+    contact = {}
+    
+    # Parse emails
+    emails = []
+    if pd.notna(row.get('emails')):
+        email_str = str(row['emails']).strip()
+        if email_str:
+            emails = [email.strip() for email in email_str.split(';') if email.strip()]
+    
+    # Parse scraped emails if available
+    if pd.notna(row.get('scraped_emails')):
+        scraped_str = str(row['scraped_emails']).strip()
+        if scraped_str:
+            scraped_emails = [email.strip() for email in scraped_str.split(';') if email.strip()]
+            # Combine and deduplicate emails
+            all_emails = list(set(emails + scraped_emails))
+            emails = all_emails
+    
+    contact['emails'] = emails
+    
+    # Parse phones
+    phones = []
+    if pd.notna(row.get('phones')):
+        phone_str = str(row['phones']).strip()
+        if phone_str:
+            phones = [phone.strip() for phone in phone_str.split(';') if phone.strip()]
+    
+    contact['phones'] = phones
+    
+    # Website
+    contact['website'] = str(row.get('website', '')).strip() if pd.notna(row.get('website')) else ''
+    
+    return contact
+
+def convert_company_row(row: pd.Series) -> Dict[str, Any]:
+    """Convert a single company row to JSON format."""
+    company = {
+        'name': str(row.get('organisationsnamn_bv_ren', '')).strip(),
+        'address': {
+            'street': str(row.get('gatuadress', '')).strip(),
+            'postal_code': str(row.get('postnummer', '')).strip(),
+            'city': clean_city_name(str(row.get('postort', ''))),
+        },
+        'description': str(row.get('verksamhetsbeskrivning', '')).strip(),
+        'summary': str(row.get('business_summary', '')).strip(),
+        'services': parse_services(row),
+        'contact': parse_contact_info(row),
+        'urls': {
+            'google_search': str(row.get('google_search_url', '')).strip(),
+            'google_maps': str(row.get('google_maps_url', '')).strip()
+        },
+        'ai_info': {
+            'model_used': str(row.get('ai_model_used', '')).strip(),
+            'content_source': str(row.get('content_source', '')).strip()
+        }
+    }
+    
+    return company
+
+def extract_city_info(csv_filename: str) -> Dict[str, Any]:
+    """Extract city information from CSV filename."""
+    # Parse filename pattern: NNN_CITYNAME_X_companies_ai_summarized_TIMESTAMP.csv
+    match = re.match(r'(\d+)_([^_]+)_(\d+)_companies_ai_summarized_(\d+_\d+)\.csv', csv_filename)
+    
+    if match:
+        city_code, city_name, company_count, timestamp = match.groups()
+        return {
+            'code': city_code,
+            'name': clean_city_name(city_name),
+            'company_count': int(company_count),
+            'last_updated': timestamp
+        }
+    
+    # Fallback parsing
+    parts = csv_filename.replace('.csv', '').split('_')
+    if len(parts) >= 2:
+        return {
+            'code': parts[0] if parts[0].isdigit() else '000',
+            'name': clean_city_name(parts[1]),
+            'company_count': 0,
+            'last_updated': 'unknown'
+        }
+    
+    return {
+        'code': '000',
+        'name': 'Unknown',
+        'company_count': 0,
+        'last_updated': 'unknown'
+    }
+
+def convert_csv_to_json(csv_file_path: str, output_dir: str = "website_data") -> str:
+    """Convert a single CSV file to JSON format."""
+    logger = setup_logging()
+    
+    try:
+        # Read CSV file
+        df = pd.read_csv(csv_file_path, encoding='utf-8')
+        logger.info(f"Loaded {len(df)} companies from {csv_file_path}")
+        
+        # Extract city info from filename
+        csv_filename = os.path.basename(csv_file_path)
+        city_info = extract_city_info(csv_filename)
+        
+        # Convert companies
+        companies = []
+        for _, row in df.iterrows():
+            company = convert_company_row(row)
+            companies.append(company)
+        
+        # Create city data structure
+        city_data = {
+            'city': city_info,
+            'companies': companies,
+            'stats': {
+                'total_companies': len(companies),
+                'services_offered': {
+                    'trädfällning': sum(1 for c in companies if c['services']['trädfällning']),
+                    'stubbfräsning': sum(1 for c in companies if c['services']['stubbfräsning']),
+                    'beskärning': sum(1 for c in companies if c['services']['beskärning']),
+                    'häckklippning': sum(1 for c in companies if c['services']['häckklippning']),
+                    'kostnadsfri_offert': sum(1 for c in companies if c['services']['kostnadsfri_offert'])
+                },
+                'contact_info': {
+                    'with_website': sum(1 for c in companies if c['contact']['website']),
+                    'with_email': sum(1 for c in companies if c['contact']['emails']),
+                    'with_phone': sum(1 for c in companies if c['contact']['phones'])
+                }
+            }
+        }
+        
+        # Create output directory
+        output_path = Path(output_dir)
+        output_path.mkdir(exist_ok=True)
+        
+        # Generate output filename
+        city_name_clean = re.sub(r'[^a-zA-Z0-9]', '_', city_info['name'].lower())
+        output_file = output_path / f"{city_name_clean}.json"
+        
+        # Write JSON file
+        with open(output_file, 'w', encoding='utf-8') as f:
+            json.dump(city_data, f, indent=2, ensure_ascii=False)
+        
+        logger.info(f"Successfully converted to {output_file}")
+        logger.info(f"City: {city_info['name']} ({len(companies)} companies)")
+        
+        return str(output_file)
+        
+    except Exception as e:
+        logger.error(f"Error converting {csv_file_path}: {e}")
+        raise
+
+def convert_all_csv_files(input_dir: str = "Cities_ai_summarized", output_dir: str = "website_data"):
+    """Convert all CSV files in the input directory."""
+    logger = setup_logging()
+    
+    input_path = Path(input_dir)
+    if not input_path.exists():
+        logger.error(f"Input directory {input_dir} does not exist")
+        return
+    
+    csv_files = list(input_path.glob("*.csv"))
+    if not csv_files:
+        logger.warning(f"No CSV files found in {input_dir}")
+        return
+    
+    logger.info(f"Found {len(csv_files)} CSV files to convert")
+    
+    converted_files = []
+    for csv_file in csv_files:
+        try:
+            output_file = convert_csv_to_json(str(csv_file), output_dir)
+            converted_files.append(output_file)
+        except Exception as e:
+            logger.error(f"Failed to convert {csv_file}: {e}")
+    
+    # Create index file with all cities
+    if converted_files:
+        create_cities_index(converted_files, output_dir)
+    
+    logger.info(f"Conversion complete! {len(converted_files)} files created in {output_dir}/")
+
+def create_cities_index(json_files: List[str], output_dir: str):
+    """Create an index file with all available cities."""
+    logger = setup_logging()
+    
+    cities_index = {
+        'cities': [],
+        'total_cities': 0,
+        'last_updated': pd.Timestamp.now().isoformat()
+    }
+    
+    for json_file in json_files:
+        try:
+            with open(json_file, 'r', encoding='utf-8') as f:
+                city_data = json.load(f)
+            
+            city_info = {
+                'name': city_data['city']['name'],
+                'code': city_data['city']['code'],
+                'company_count': city_data['stats']['total_companies'],
+                'data_file': os.path.basename(json_file)
+            }
+            cities_index['cities'].append(city_info)
+            
+        except Exception as e:
+            logger.error(f"Error reading {json_file} for index: {e}")
+    
+    cities_index['total_cities'] = len(cities_index['cities'])
+    
+    # Sort cities by name
+    cities_index['cities'].sort(key=lambda x: x['name'])
+    
+    # Write index file
+    index_file = Path(output_dir) / "cities_index.json"
+    with open(index_file, 'w', encoding='utf-8') as f:
+        json.dump(cities_index, f, indent=2, ensure_ascii=False)
+    
+    logger.info(f"Created cities index: {index_file}")
+
+def main():
+    """Main function."""
+    logger = setup_logging()
+    
+    try:
+        logger.info("Starting CSV to JSON conversion for directory website")
+        convert_all_csv_files()
+        logger.info("Conversion completed successfully!")
+        
+    except KeyboardInterrupt:
+        logger.info("Conversion interrupted by user")
+    except Exception as e:
+        logger.error(f"Conversion failed: {e}")
+
+if __name__ == "__main__":
+    main()
