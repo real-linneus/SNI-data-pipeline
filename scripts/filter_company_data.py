@@ -73,7 +73,7 @@ class CompanyDataProcessor:
             chunk_size = 50000
             
             for chunk in pd.read_csv(
-                self.scb_file,
+                str(self.scb_file),
                 sep='\t',
                 header=0,
                 dtype=str,
@@ -104,7 +104,7 @@ class CompanyDataProcessor:
             chunk_size = 50000
             
             for chunk in pd.read_csv(
-                self.bolagsverket_file,
+                str(self.bolagsverket_file),
                 sep=';',
                 dtype=str,
                 chunksize=chunk_size,
