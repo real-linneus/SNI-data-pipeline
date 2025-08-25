@@ -1,0 +1,10 @@
+{
+  "companies_processed": 753,
+  "websites_found": 508,
+  "addresses_geocoded": 478,
+  "geocoding_failed": 275,
+  "failed_searches": 0,
+  "discovery_coverage": "67.5%",
+  "total_companies_in_file": 6,
+  "companies_with_websites": 6
+}

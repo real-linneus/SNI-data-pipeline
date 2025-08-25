@@ -57,6 +57,8 @@ def cleanup_outputs():
         'ai_summarization.log',
         'company_enhancement.log',
         'website_finder.log',
+        'website_discovery.log',
+        'website_analysis.log',
     ]
     
     # Remove files from data/processed directory
@@ -86,6 +88,7 @@ def cleanup_outputs():
     # Remove directories and all their contents
     directories_to_remove = [
         processed_dir / 'Cities',
+        processed_dir / 'Cities_discovered',
         processed_dir / 'Cities_enhanced', 
         processed_dir / 'Cities_ai_summarized',
         processed_dir / 'website_data'

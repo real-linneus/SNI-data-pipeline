@@ -63,6 +63,83 @@ class CompanyDataProcessor:
         )
         self.logger = logging.getLogger(__name__)
     
+    def clean_text_encoding(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Fix Swedish character encoding by using context-aware replacement."""
+        for col in df.select_dtypes(include=['object']).columns:
+            if df[col].dtype == 'object':
+                def fix_swedish_chars(text):
+                    if pd.isna(text) or text == '':
+                        return text
+                    
+                    text = str(text)
+                    
+                    # Context-aware Swedish character restoration
+                    # Based on the specific patterns seen in your data
+                    import re
+                    
+                    # Pattern 1: "ï¿½lands" -> "Ölands" 
+                    text = re.sub(r'ï¿½lands\b', 'Ölands', text)
+                    
+                    # Pattern 2: "Skï¿½ne" -> "Skåne"
+                    text = re.sub(r'Skï¿½ne\b', 'Skåne', text)
+                    
+                    # Pattern 3: "Fï¿½rsï¿½kring" -> "Försäkring"
+                    text = re.sub(r'Fï¿½rsï¿½kring\b', 'Försäkring', text)
+                    
+                    # General patterns for common Swedish words
+                    common_patterns = [
+                        # Å patterns
+                        (r'ï¿½berg\b', 'Åberg'),
+                        (r'ï¿½man\b', 'Åman'),
+                        (r'ï¿½strand\b', 'Åstrand'),
+                        (r'ï¿½sa\b', 'Åsa'),
+                        (r'ï¿½re\b', 'Åre'),
+                        (r'Mï¿½lndal\b', 'Mölndal'),
+                        (r'Gï¿½teborg\b', 'Göteborg'),
+                        
+                        # Ä patterns  
+                        (r'ï¿½ngelholm\b', 'Ängelholm'),
+                        (r'Vï¿½sterï¿½s\b', 'Västerås'),
+                        (r'Hï¿½ssleholm\b', 'Hässleholm'),
+                        (r'Jï¿½nkï¿½ping\b', 'Jönköping'),
+                        
+                        # Ö patterns
+                        (r'Kï¿½ping\b', 'Köping'),
+                        (r'Malmï¿½\b', 'Malmö'),
+                        (r'Bï¿½rï¿½s\b', 'Borås'),
+                        (r'Nï¿½rrland\b', 'Norrland'),
+                        (r'Sï¿½dertï¿½lje\b', 'Södertälje'),
+                        
+                        # Business-related terms
+                        (r'trï¿½dvï¿½rd\b', 'trädvård'),
+                        (r'trï¿½dfï¿½llning\b', 'trädfällning'),
+                        (r'fï¿½rsï¿½kring\b', 'försäkring'),
+                        (r'mï¿½leri\b', 'måleri'),
+                        (r'rï¿½dgivning\b', 'rådgivning'),
+                        (r'byggnads', 'byggnads'),
+                        
+                        # Generic replacements for remaining cases
+                        # Try to be smart about context
+                        (r'ï¿½([bcdfghjklmnpqrstvwxz])', r'å\1'),  # Before consonants, likely å
+                        (r'([bcdfghjklmnpqrstvwxz])ï¿½([bcdfghjklmnpqrstvwxz])', r'\1ä\2'),  # Between consonants, likely ä  
+                        (r'([bcdfghjklmnpqrstvwxz])ï¿½([aeiou])', r'\1ö\2'),  # Before vowels, likely ö
+                    ]
+                    
+                    # Apply all patterns
+                    for pattern, replacement in common_patterns:
+                        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+                    
+                    # Final cleanup: remove any remaining replacement characters
+                    text = text.replace('ï¿½', '')
+                    
+                    return text
+                
+                # Apply the fix
+                df[col] = df[col].apply(fix_swedish_chars)
+                self.logger.info(f"Applied Swedish character restoration to column: {col}")
+        
+        return df
+    
     def load_scb_data(self) -> pd.DataFrame:
         """Load and filter SCB data."""
         self.logger.info("Loading SCB data...")
@@ -74,15 +151,54 @@ class CompanyDataProcessor:
             chunk_list = []
             chunk_size = 50000
             
+            # Try different encodings to find the best one for Swedish characters
+            encodings_to_try = ['cp1252', 'iso-8859-1', 'latin-1', 'utf-8']
+            successful_encoding = None
+            
+            for encoding in encodings_to_try:
+                try:
+                    # Test the encoding with a small sample
+                    test_chunk = pd.read_csv(
+                        str(self.scb_file),
+                        sep='\t',
+                        header=0,
+                        dtype=str,
+                        nrows=100,
+                        encoding=encoding,
+                        on_bad_lines='skip'
+                    )
+                    
+                    # Check if Swedish characters look correct
+                    sample_text = ' '.join(test_chunk.select_dtypes(include=['object']).values.flatten()[:50])
+                    if 'Ã¥' not in sample_text and 'Ã¤' not in sample_text and 'Ã¶' not in sample_text:
+                        successful_encoding = encoding
+                        self.logger.info(f"Using encoding: {encoding} for SCB data")
+                        break
+                        
+                except Exception as e:
+                    self.logger.debug(f"Encoding {encoding} failed: {e}")
+                    continue
+            
+            if not successful_encoding:
+                successful_encoding = 'latin-1'  # Fallback
+                self.logger.warning(f"No optimal encoding found, using fallback: {successful_encoding}")
+            
             for chunk in pd.read_csv(
                 str(self.scb_file),
                 sep='\t',
                 header=0,
                 dtype=str,
                 chunksize=chunk_size,
-                encoding='latin-1',
+                encoding=successful_encoding,
                 on_bad_lines='skip'
             ):
+                # DISABLE slow character restoration - we'll use Bolagsverket for corrections
+                # chunk = self.clean_text_encoding(chunk)
+                
+                # Ensure all text columns are properly decoded to UTF-8
+                for col in chunk.select_dtypes(include=['object']).columns:
+                    chunk[col] = chunk[col].astype(str)
+                
                 chunk_list.append(chunk)
                 self.logger.info(f"Loaded chunk with {len(chunk)} rows")
             
@@ -116,6 +232,13 @@ class CompanyDataProcessor:
                 on_bad_lines='skip',
                 quotechar='"'
             ):
+                # DISABLE slow character restoration - we'll use Bolagsverket for corrections
+                # chunk = self.clean_text_encoding(chunk)
+                
+                # Ensure all text columns are properly handled
+                for col in chunk.select_dtypes(include=['object']).columns:
+                    chunk[col] = chunk[col].astype(str)
+                
                 chunk_list.append(chunk)
                 self.logger.info(f"Loaded Bolagsverket chunk with {len(chunk)} rows")
             
@@ -175,17 +298,54 @@ class CompanyDataProcessor:
         
         original_count = len(df)
         
-        # Filter out deregistered companies (those with avregistreringsdatum)
-        active_filter = df['avregistreringsdatum'].isna() | (df['avregistreringsdatum'] == '')
+        # Debug: Check column names and sample data
+        self.logger.info(f"Bolagsverket columns: {list(df.columns)}")
+        self.logger.info(f"Sample of first few rows:\n{df.head(3)}")
+        
+        # Check if avregistreringsdatum column exists
+        if 'avregistreringsdatum' not in df.columns:
+            self.logger.error("Column 'avregistreringsdatum' not found in Bolagsverket data!")
+            # List similar column names
+            similar_cols = [col for col in df.columns if 'avregistrering' in col.lower() or 'datum' in col.lower()]
+            self.logger.info(f"Similar columns found: {similar_cols}")
+            return df  # Return all data if column not found
+        
+        # Check avregistreringsdatum values to understand the data
+        unique_values = df['avregistreringsdatum'].value_counts().head(10)
+        self.logger.info(f"Top avregistreringsdatum values:\n{unique_values}")
+        
+        # Check for null/empty values
+        null_count = df['avregistreringsdatum'].isna().sum()
+        empty_count = (df['avregistreringsdatum'] == '').sum()
+        self.logger.info(f"Null avregistreringsdatum: {null_count}, Empty: {empty_count}")
+        
+        # Filter out deregistered companies (those with actual deregistration dates)
+        # Keep companies where avregistreringsdatum is null, empty, or contains placeholder values
+        active_filter = (
+            df['avregistreringsdatum'].isna() | 
+            (df['avregistreringsdatum'] == '') |
+            (df['avregistreringsdatum'].str.contains('$', na=False)) |  # Placeholder values
+            (df['avregistreringsdatum'] == '0')
+        )
         df = df[active_filter]
         
         self.logger.info(f"After deregistration filter: {len(df)} records (removed {original_count - len(df)})")
+        
+        # Check if organisationsidentitet column exists
+        if 'organisationsidentitet' not in df.columns:
+            self.logger.error("Column 'organisationsidentitet' not found in Bolagsverket data!")
+            # List similar column names
+            similar_cols = [col for col in df.columns if 'organisation' in col.lower() or 'identitet' in col.lower()]
+            self.logger.info(f"Similar columns found: {similar_cols}")
+            return df  # Return all data if column not found
         
         # Clean organization identifiers
         df = self.clean_organization_numbers(df, 'organisationsidentitet')
         
         # Remove records with invalid organization numbers
+        before_org_filter = len(df)
         df = df[df['organisationsidentitet'].notna() & (df['organisationsidentitet'] != '')]
+        self.logger.info(f"After organization number filter: {len(df)} records (removed {before_org_filter - len(df)})")
         
         self.stats['bolagsverket_filtered'] = len(df)
         self.logger.info(f"Bolagsverket data filtered: {len(df)} records remaining")
@@ -244,6 +404,87 @@ class CompanyDataProcessor:
         scb_df['merge_key'] = scb_df['PeOrgNr'].apply(standardize_for_merge)
         bolagsverket_df['merge_key'] = bolagsverket_df['organisationsidentitet'].apply(standardize_for_merge)
         
+        # Create lookup dictionaries from Bolagsverket for fixing SCB data
+        self.logger.info("Creating correction dictionaries from Bolagsverket data...")
+        name_corrections = {}
+        address_corrections = {}
+        city_corrections = {}
+        
+        # Build lookup from clean Bolagsverket data
+        for _, row in bolagsverket_df.iterrows():
+            org_key = row['merge_key']
+            if pd.notna(org_key):
+                # Name corrections
+                if pd.notna(row['organisationsnamn']):
+                    clean_name = self.clean_company_name(row['organisationsnamn'])
+                    if clean_name and len(clean_name.strip()) > 2:
+                        name_corrections[org_key] = clean_name
+                
+                # Address corrections from postadress
+                if pd.notna(row['postadress']):
+                    postadress = str(row['postadress'])
+                    # Parse Bolagsverket address format: "Street$Person$CITY$PostalCode$Country"
+                    # Example: "Björnhuvudvägen 50$Ninna Robéus$ÅKERSBERGA$18493$SE-LAND"
+                    parts = postadress.split('$')
+                    if len(parts) >= 3:
+                        street_part = parts[0].strip()
+                        # Skip person name (parts[1]) and get city from parts[2]
+                        city = parts[2].strip()
+                        
+                        # Store city if meaningful
+                        if city and len(city) > 1:
+                            city_corrections[org_key] = city
+                        
+                        # Store street if meaningful
+                        if street_part and len(street_part.strip()) > 2 and not street_part.startswith('Box'):
+                            address_corrections[org_key] = street_part
+        
+        self.logger.info(f"Built correction dictionaries: {len(name_corrections)} names, {len(address_corrections)} addresses, {len(city_corrections)} cities")
+        
+        # Fix SCB data using Bolagsverket corrections
+        def fix_scb_name_with_bolagsverket(row):
+            org_key = row['merge_key']
+            scb_name = row.get('Namn', '') or row.get('Foretagsnamn', '')
+            
+            if org_key in name_corrections and pd.notna(scb_name) and 'ï¿½' in str(scb_name):
+                corrected_name = name_corrections[org_key]
+                self.logger.debug(f"Corrected name '{scb_name}' → '{corrected_name}'")
+                return corrected_name
+            
+            return scb_name
+        
+        def fix_scb_address_with_bolagsverket(row):
+            org_key = row['merge_key']
+            scb_address = row.get('Gatuadress', '')
+            
+            if org_key in address_corrections and pd.notna(scb_address) and 'ï¿½' in str(scb_address):
+                corrected_address = address_corrections[org_key]
+                self.logger.debug(f"Corrected address '{scb_address}' → '{corrected_address}'")
+                return corrected_address
+            
+            return scb_address
+        
+        def fix_scb_city_with_bolagsverket(row):
+            org_key = row['merge_key']
+            scb_city = row.get('PostOrt', '')
+            
+            if org_key in city_corrections and pd.notna(scb_city) and 'ï¿½' in str(scb_city):
+                corrected_city = city_corrections[org_key]
+                self.logger.debug(f"Corrected city '{scb_city}' → '{corrected_city}'")
+                return corrected_city
+            
+            return scb_city
+        
+        # Apply corrections to SCB data
+        if 'Namn' in scb_df.columns:
+            scb_df['Namn_corrected'] = scb_df.apply(fix_scb_name_with_bolagsverket, axis=1)
+        if 'Foretagsnamn' in scb_df.columns:
+            scb_df['Foretagsnamn_corrected'] = scb_df.apply(fix_scb_name_with_bolagsverket, axis=1)
+        if 'Gatuadress' in scb_df.columns:
+            scb_df['Gatuadress_corrected'] = scb_df.apply(fix_scb_address_with_bolagsverket, axis=1)
+        if 'PostOrt' in scb_df.columns:
+            scb_df['PostOrt_corrected'] = scb_df.apply(fix_scb_city_with_bolagsverket, axis=1)
+        
         # Perform inner join to get companies present in both datasets
         merged_df = pd.merge(
             scb_df,
@@ -280,16 +521,16 @@ class CompanyDataProcessor:
         # Select and rename columns for final output
         final_columns = {
             'PeOrgNr': 'organisationsnummer',
-            'Namn': 'namn_scb',
-            'Foretagsnamn': 'foretagsnamn_scb',
+            'Namn_corrected': 'namn_scb',  # Use corrected name if available
+            'Foretagsnamn_corrected': 'foretagsnamn_scb',  # Use corrected name if available
             'organisationsnamn': 'organisationsnamn_bv',
             'JurForm': 'juridisk_form_kod',
             'organisationsform': 'organisationsform_bv',
             'FtgStat': 'foretagsstatus',
             'JEStat': 'je_status',
-            'Gatuadress': 'gatuadress',
+            'Gatuadress_corrected': 'gatuadress',  # Use corrected address if available
             'PostNr': 'postnummer',
-            'PostOrt': 'postort',
+            'PostOrt_corrected': 'postort',  # Use corrected city if available
             'postadress': 'postadress_bv',
             'verksamhetsbeskrivning': 'verksamhetsbeskrivning',
             'RegDatKtid': 'registreringsdatum_scb',
@@ -307,6 +548,18 @@ class CompanyDataProcessor:
         for old_col, new_col in final_columns.items():
             if old_col in merged_df.columns:
                 final_df[new_col] = merged_df[old_col]
+            elif old_col == 'Namn_corrected' and 'Namn' in merged_df.columns:
+                # Fallback to original column if corrected doesn't exist
+                final_df[new_col] = merged_df['Namn']
+            elif old_col == 'Foretagsnamn_corrected' and 'Foretagsnamn' in merged_df.columns:
+                # Fallback to original column if corrected doesn't exist
+                final_df[new_col] = merged_df['Foretagsnamn']
+            elif old_col == 'Gatuadress_corrected' and 'Gatuadress' in merged_df.columns:
+                # Fallback to original column if corrected doesn't exist
+                final_df[new_col] = merged_df['Gatuadress']
+            elif old_col == 'PostOrt_corrected' and 'PostOrt' in merged_df.columns:
+                # Fallback to original column if corrected doesn't exist
+                final_df[new_col] = merged_df['PostOrt']
         
         # Clean company names from Bolagsverket
         if 'organisationsnamn_bv' in final_df.columns:
@@ -338,14 +591,18 @@ class CompanyDataProcessor:
         processed_dir = self.base_dir / "data" / "processed"
         processed_dir.mkdir(parents=True, exist_ok=True)
         
-        # Export to CSV
+        # DISABLE slow character restoration - using Bolagsverket corrections instead
+        # df_clean = self.clean_text_encoding(df.copy())
+        df_clean = df.copy()
+        
+        # Export to CSV with UTF-8 BOM for Excel compatibility
         csv_file = processed_dir / f"{base_name}_{timestamp}.csv"
-        df.to_csv(csv_file, index=False, encoding='utf-8-sig')
+        df_clean.to_csv(csv_file, index=False, encoding='utf-8-sig')
         self.logger.info(f"Data exported to {csv_file}")
         
-        # Export to JSON
+        # Export to JSON with proper UTF-8 encoding
         json_file = processed_dir / f"{base_name}_{timestamp}.json"
-        df.to_json(json_file, orient='records', force_ascii=False, indent=2)
+        df_clean.to_json(json_file, orient='records', force_ascii=False, indent=2)
         self.logger.info(f"Data exported to {json_file}")
         
         # Export statistics

@@ -275,7 +275,7 @@ class CompanyAISummarizer:
         self.logger.info(f"Loading data from {input_file}")
         
         try:
-            df = pd.read_csv(input_file)
+            df = pd.read_csv(input_file, dtype={'phones': str})
             self.logger.info(f"Loaded {len(df)} companies")
         except Exception as e:
             self.logger.error(f"Error loading file: {e}")
@@ -338,9 +338,10 @@ class CompanyAISummarizer:
             self.logger.warning("No data to export")
             return
         
-        # Create output directory
-        output_dir = Path('./Cities_ai_summarized')
-        output_dir.mkdir(exist_ok=True)
+        # Create output directory inside data/processed
+        base_dir = Path(__file__).parent.parent
+        output_dir = base_dir / "data" / "processed" / "Cities_ai_summarized"
+        output_dir.mkdir(parents=True, exist_ok=True)
         
         # Generate output filename
         original_name = Path(original_filename).stem
@@ -403,14 +404,112 @@ class CompanyAISummarizer:
         print("="*70)
 
 
+def process_all_enhanced_cities():
+    """Process all cities from the Cities_enhanced directory."""
+    summarizer = CompanyAISummarizer()
+    
+    # Set up paths
+    base_dir = Path(__file__).parent.parent
+    enhanced_dir = base_dir / "data" / "processed" / "Cities_enhanced"
+    
+    if not enhanced_dir.exists():
+        print(f"Error: Cities_enhanced directory not found at {enhanced_dir}")
+        return
+    
+    # Find all CSV files (look for both "enhanced" and "analyzed" patterns for compatibility)
+    csv_files = list(enhanced_dir.glob("*_enhanced_*.csv")) + list(enhanced_dir.glob("*_analyzed_*.csv"))
+    if not csv_files:
+        print(f"No enhanced/analyzed CSV files found in {enhanced_dir}")
+        return
+    
+    print(f"Found {len(csv_files)} enhanced cities to process")
+    
+    # Check AI connection first
+    if not summarizer.ai_summarizer.check_ollama_connection():
+        print("❌ Error: Ollama connection failed. Please ensure Ollama is running and models are available.")
+        return
+    
+    processed = 0
+    failed = 0
+    
+    for i, csv_file in enumerate(csv_files, 1):
+        try:
+            print(f"\n{'='*70}")
+            print(f"Processing {i}/{len(csv_files)}: {csv_file.name}")
+            print(f"{'='*70}")
+            
+            # Process the dataset
+            summarized_df = summarizer.process_dataset(str(csv_file))
+            
+            if not summarized_df.empty:
+                # Export results
+                summarizer.export_summarized_data(summarized_df, str(csv_file))
+                processed += 1
+                print(f"✅ Successfully processed {csv_file.name}")
+            else:
+                print(f"⚠️ No data processed for {csv_file.name}")
+                failed += 1
+            
+        except KeyboardInterrupt:
+            print(f"\n❌ Processing interrupted by user at {csv_file.name}")
+            break
+        except Exception as e:
+            print(f"❌ Failed to process {csv_file.name}: {e}")
+            failed += 1
+            continue
+    
+    print(f"\n{'='*70}")
+    print("BATCH AI SUMMARIZATION COMPLETE")
+    print(f"{'='*70}")
+    print(f"Total files: {len(csv_files)}")
+    print(f"Successfully processed: {processed}")
+    print(f"Failed: {failed}")
+    print(f"{'='*70}")
+
 def main():
     """Main function."""
-    if len(sys.argv) != 2:
-        print("Usage: python ai_summarize_companies.py <input_csv_file>")
-        print("Example: python ai_summarize_companies.py Cities_enhanced/026_ALINGSÅS_9_companies_enhanced_20250123_143022.csv")
+    if len(sys.argv) == 1:
+        # No arguments - show usage
+        print("Usage:")
+        print("  python ai_summarize_companies.py <input_csv_file>     # Process single city")
+        print("  python ai_summarize_companies.py --all               # Process all enhanced cities")
+        print("")
+        print("Examples:")
+        print("  python ai_summarize_companies.py data/processed/Cities_enhanced/037_SOLNA_8_companies_enhanced_20250806_182214.csv")
+        print("  python ai_summarize_companies.py --all")
+        print("")
+        print("Note: Requires Ollama to be running with a model installed (e.g., mistral:7b)")
         sys.exit(1)
     
+    if len(sys.argv) == 2 and sys.argv[1] == "--all":
+        # Process all enhanced cities
+        try:
+            process_all_enhanced_cities()
+        except KeyboardInterrupt:
+            print("\nBatch processing interrupted by user")
+        except Exception as e:
+            print(f"Batch processing failed: {e}")
+        return
+    
+    if len(sys.argv) != 2:
+        print("Error: Invalid number of arguments")
+        print("Use --help for usage information")
+        sys.exit(1)
+    
+    # Single file processing
     input_file = sys.argv[1]
+    
+    if input_file in ['--help', '-h']:
+        print("Usage:")
+        print("  python ai_summarize_companies.py <input_csv_file>     # Process single city")
+        print("  python ai_summarize_companies.py --all               # Process all enhanced cities")
+        print("")
+        print("Examples:")
+        print("  python ai_summarize_companies.py data/processed/Cities_enhanced/037_SOLNA_8_companies_enhanced_20250806_182214.csv")
+        print("  python ai_summarize_companies.py --all")
+        print("")
+        print("Note: Requires Ollama to be running with a model installed (e.g., mistral:7b)")
+        return
     
     if not Path(input_file).exists():
         print(f"Error: File {input_file} not found")

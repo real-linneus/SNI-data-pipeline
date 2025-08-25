@@ -142,6 +142,8 @@ data/processed/processing_stats_*.json
 
 # City data files (too many to track individually)
 data/processed/Cities/
+Cities_ai_summarized/
+Cities_enhanced/
 
 # Output files
 outputs/*.csv

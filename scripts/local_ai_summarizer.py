@@ -23,7 +23,7 @@ class SummaryResult:
 
 
 class LocalAISummarizer:
-    def __init__(self, model_name: str = "mistral:7b", ollama_url: str = "http://localhost:11434"):
+    def __init__(self, model_name: str = "llama3.1:8b", ollama_url: str = "http://localhost:11434"):
         """
         Initialize the local AI summarizer
         
@@ -59,25 +59,90 @@ class LocalAISummarizer:
     
     def create_business_summary_prompt(self, company_name: str, website_content: str) -> str:
         """Create a Swedish-focused prompt for business summarization"""
-        prompt = f"""Du MÅSTE svara ENDAST på svenska. Skriv en professionell sammanfattning på svenska för detta trädvårdsföretag.
+        prompt = f"""Du ska skapa en svensk affärsbeskrivning. Skriv DIREKT beskrivningen, utan förklaringar eller inledningar.
 
-Företag: {company_name}
+FÖRETAG: {company_name}
 
-Information:
+INNEHÅLL:
 {website_content}
 
-VIKTIGT: 
-- Svara ENDAST på svenska
-- Använd ENDAST tredje person (exempel: "{company_name} erbjuder", "{company_name} specialiserar sig på")
-- Använd ALDRIG första person ("Vi erbjuder", "Vi är", "Våra tjänster")
-- Skriv exakt 2-3 meningar som beskriver:
-  * Vilka tjänster de erbjuder
-  * Deras specialområden  
-  * Målgrupp/område
+KRAV:
+- Börja DIREKT med "{company_name} erbjuder..." eller "{company_name} specialiserar sig på..."
+- Exakt 2-3 meningar om företagets tjänster
+- Tredje person, ALDRIG "vi/våra/oss"
+- Endast svenska
+- INGEN inledning som "Här är..." eller "Beskrivning:"
+- Fokusera på trädfällning, stubbfräsning, beskärning och andra arboristtjänster
 
-Använd korrekt svenska stavning och grammatik. Skriv bara sammanfattningen på svenska, inget annat."""
+Börja NU med beskrivningen:"""
         
         return prompt
+    
+    def filter_business_content(self, content: str) -> str:
+        """Filter out non-business content from website text"""
+        if not content:
+            return ""
+        
+        # Split into sentences for processing (content has already been joined)
+        # Use both sentence endings and common delimiters
+        import re
+        sentences = re.split(r'[.!?]\s+|\n+|\r+', content)
+        business_lines = []
+        
+        # Patterns to exclude (cookies, GDPR, navigation, etc.) - more specific patterns
+        exclude_patterns = [
+            'cookie policy', 'gdpr', 'personuppgifter', 'integritetspolicy', 'sekretesspolicy',
+            'användarvillkor', 'terms of service', 'privacy policy', 'dataskydd',
+            'webbläsare', 'javascript', 'html', 'css', 'acceptera alla cookies',
+            'nödvändiga cookies', 'statistik cookies', 'marknadsföringscookies',
+            'logga in', 'registrera dig', 'sökfunktion', 'menyval',
+            'följ oss på', 'sociala medier länkar', 'facebook sida', 'instagram profil',
+            'footer länkar', 'header navigation', 'copyright', '© 2024', 'alla rättigheter förbehållna',
+            'baserat på dina instruktioner', 'enligt instruktioner'
+        ]
+        
+        # Patterns that indicate business content (keep these)
+        business_patterns = [
+            'trädfällning', 'stubbfräsning', 'beskärning', 'trädvård',
+            'arborist', 'trädmästare', 'skog', 'timmer', 'ved',
+            'häckklippning', 'trädgård', 'landskapsskötsel',
+            'företag', 'verksamhet', 'tjänster', 'erbjuder', 'specialiserar',
+            'år erfarenhet', 'professionell', 'kvalitet', 'säkerhet',
+            'området', 'stockholm', 'göteborg', 'malmö', 'uppsala',
+            'pris', 'offert', 'kostnad', 'kontakta oss', 'certifierad',
+            'sektionsfällning', 'plantering', 'trädbesiktning', 'konsultation',
+            'klättring', 'riggning', 'bortforsling', 'flisning', 'kund'
+        ]
+        
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if len(sentence) < 10:  # Skip very short sentences
+                continue
+                
+            sentence_lower = sentence.lower()
+            
+            # Skip sentences with exclude patterns (now more specific)
+            skip_sentence = False
+            for pattern in exclude_patterns:
+                if pattern in sentence_lower:
+                    skip_sentence = True
+                    break
+            
+            if skip_sentence:
+                continue
+                
+            # Keep sentences with business patterns or longer descriptive content
+            if any(pattern in sentence_lower for pattern in business_patterns) or len(sentence) > 50:
+                business_lines.append(sentence)
+        
+        # Join and limit length
+        filtered_content = ' '.join(business_lines)
+        
+        # Limit content length (for larger models we can handle more)
+        if len(filtered_content) > 8000:  # Increased for llama3.1:8b
+            filtered_content = filtered_content[:8000] + "..."
+            
+        return filtered_content
     
     def summarize_business_content(self, company_name: str, website_content: str) -> SummaryResult:
         """
@@ -103,24 +168,33 @@ Använd korrekt svenska stavning och grammatik. Skriv bara sammanfattningen på 
             )
         
         try:
-            # Limit content length to avoid token overflow (roughly 3000 words)
-            if len(website_content) > 12000:
-                website_content = website_content[:12000] + "..."
+            # Filter and clean the content first
+            filtered_content = self.filter_business_content(website_content)
             
-            prompt = self.create_business_summary_prompt(company_name, website_content)
+            if not filtered_content or len(filtered_content.strip()) < 20:
+                return SummaryResult(
+                    summary="",
+                    model_used=self.model_name,
+                    processing_time=time.time() - start_time,
+                    success=False,
+                    error_message="Insufficient business content after filtering"
+                )
             
-            # Call Ollama API
+            prompt = self.create_business_summary_prompt(company_name, filtered_content)
+            
+            # Call Ollama API with optimized parameters for llama3.1:8b
             payload = {
                 "model": self.model_name,
                 "prompt": prompt,
                 "stream": False,
                 "options": {
-                    "temperature": 0.3,  # Slightly higher for more creativity
-                    "top_p": 0.9,
-                    "top_k": 40,
-                    "num_predict": 500,  # More tokens to allow completion after thinking
-                    "repeat_penalty": 1.1,  # Reduce repetition
-                    "stop": ["\n\n\n", "Tack", "Hej"]  # Remove </think> from stop tokens
+                    "temperature": 0.2,  # Lower for more focused business descriptions
+                    "top_p": 0.8,  # Focused sampling
+                    "top_k": 30,   # More focused
+                    "num_predict": 200,  # Shorter, more concise summaries
+                    "repeat_penalty": 1.15,  # Stronger penalty for repetition
+                    "stop": ["\n\n", "Slutsats:", "Sammanfattning:", "Baserat på", "Enligt", "Instruktioner"],
+                    "num_ctx": 4096  # Larger context window for llama3.1:8b
                 }
             }
             
@@ -172,97 +246,120 @@ Använd korrekt svenska stavning och grammatik. Skriv bara sammanfattningen på 
             )
     
     def clean_summary(self, summary: str) -> str:
-        """Clean and format the AI-generated summary"""
+        """Clean and format the AI-generated summary with enhanced filtering"""
         if not summary:
             return ""
         
-        # Handle DeepSeek R1's thinking tags with enhanced extraction
-        if "<think>" in summary:
-            # First try to extract content after </think> tag
-            parts = summary.split("</think>")
-            if len(parts) > 1:
-                summary = parts[1].strip()
-            else:
-                # If there's only thinking, extract from within thinking content
-                thinking_content = summary.replace("<think>", "").replace("</think>", "")
-                
-                # Look for Swedish summary sentences within the thinking
-                lines = thinking_content.split('\n')
-                summary_candidates = []
-                
-                for line in lines:
-                    line = line.strip()
-                    if len(line) > 50:  # Longer threshold for better summaries
-                        # Enhanced Swedish business patterns
-                        swedish_patterns = [
-                            'erbjuder', 'specialiserar', 'arbetar med', 'tillhandahåller',
-                            'tjänster', 'företag', 'verksamhet', 'kunder', 'området',
-                            'tjänst', 'service', 'sysslar med', 'fokuserar på', 
-                            'inriktar sig på', 'ger', 'utför', 'bedriver'
-                        ]
-                        
-                        # Avoid thinking/reasoning patterns
-                        avoid_patterns = [
-                            'jag ska', 'jag behöver', 'jag tänker', 'låt mig', 'so i need',
-                            'okay', 'alright', 'looking at', 'i see', 'let me', 'i need to',
-                            'the information', 'based on', 'it seems', 'it looks like',
-                            'given that', 'so the', 'this means', 'therefore'
-                        ]
-                        
-                        # Check if line contains Swedish business content
-                        has_swedish_content = any(pattern in line.lower() for pattern in swedish_patterns)
-                        has_avoid_patterns = any(pattern in line.lower() for pattern in avoid_patterns)
-                        
-                        if has_swedish_content and not has_avoid_patterns:
-                            # Prefer lines that end with proper punctuation
-                            if line.endswith('.') or line.endswith('!'):
-                                summary_candidates.append(line)
-                            elif len(line) > 100:  # Or very descriptive lines
-                                summary_candidates.append(line + '.')
-                
-                # Pick the best candidate - prioritize longer, complete sentences
-                if summary_candidates:
-                    # Sort by length and completeness
-                    summary_candidates.sort(key=lambda x: (len(x), x.count('.')), reverse=True)
-                    summary = summary_candidates[0]
-                else:
-                    # Last resort: create a simple summary from company name and basic info
-                    company_mention = ""
-                    for line in lines:
-                        if any(word in line.lower() for word in ['företag', 'erbjuder', 'tjänster']):
-                            company_mention = line.strip()
-                            break
-                    summary = company_mention[:200] + "." if company_mention else ""
+        original_summary = summary
         
-        # Remove common AI response prefixes
-        prefixes_to_remove = [
-            "Sammanfattning:",
-            "Här är sammanfattningen:",
-            "Företaget",
-            "Detta företag"
+        # CRITICAL FIX: Remove incomplete AI prompt responses that got cut off
+        # These are the exact problematic responses we need to filter out
+        incomplete_responses = [
+            "här är en kort och professionell beskrivning på svenska:",
+            "här är en kort och professionell beskrivning på svenska:.",
+            "här är en professionell beskrivning på svenska:",
+            "här är en professionell beskrivning på svenska:.",
+            "här är en kort beskrivning på svenska:",
+            "här är en kort beskrivning på svenska:.",
         ]
         
-        for prefix in prefixes_to_remove:
+        # Check if the entire summary is just an incomplete prompt response
+        summary_lower = summary.strip().lower()
+        if any(incomplete in summary_lower for incomplete in incomplete_responses):
+            self.logger.warning(f"Detected incomplete AI response: {summary[:100]}...")
+            return ""  # Return empty to indicate failure
+        
+        # Remove common AI artifacts and unwanted phrases - but keep business content
+        unwanted_phrases = [
+            "baserat på dina instruktioner", "enligt instruktioner", "enligt din begäran",
+            "här är sammanfattningen", "här är en sammanfattning", "sammanfattning:", 
+            "här är en professionell beskrivning på svenska:", "här är en professionell beskrivning",
+            "beskrivning:", "detta företag", "den här webbplatsen", "webbplatsen", "webbsidan",
+            "cookie", "gdpr", "personuppgifter", "integritetspolicy", "sekretesspolicy",
+            "användarvillkor", "acceptera alla", "nödvändiga cookies", "alla rättigheter",
+            "copyright", "följ oss", "kontakta oss för", "ring oss", "mejla oss",
+            "facebook", "instagram", "twitter", "sociala medier", "logga in", "registrera",
+            "navigering", "meny", "sök", "hem", "startsida", "om oss sida",
+            "I understand", "based on the information", "according to", "it seems",
+            "looking at", "jag förstår", "jag kan se", "enligt informationen"
+        ]
+        
+        # Clean line by line
+        lines = summary.split('\n')
+        clean_lines = []
+        
+        for line in lines:
+            line = line.strip()
+            if len(line) < 10:  # Skip very short lines
+                continue
+                
+            line_lower = line.lower()
+            
+            # Skip lines containing unwanted phrases
+            if any(phrase in line_lower for phrase in unwanted_phrases):
+                continue
+            
+            # Only keep lines that seem like proper business descriptions
+            business_indicators = [
+                'erbjuder', 'specialiserar', 'arbetar med', 'tillhandahåller', 'utför',
+                'tjänster', 'service', 'företag', 'verksamhet', 'bedriver',
+                'trädfällning', 'stubbfräsning', 'beskärning', 'trädvård', 'arborist',
+                'år erfarenhet', 'professionell', 'kvalitet', 'områd', 'kund'
+            ]
+            
+            if any(indicator in line_lower for indicator in business_indicators):
+                clean_lines.append(line)
+        
+        if not clean_lines:
+            # If no good lines found, try to extract from original
+            # Look for sentences with company names or business terms
+            sentences = original_summary.replace('\n', '. ').split('.')
+            
+            for sentence in sentences:
+                sentence = sentence.strip()
+                if len(sentence) > 20:
+                    sentence_lower = sentence.lower()
+                    if any(indicator in sentence_lower for indicator in ['erbjuder', 'specialiserar', 'företag', 'tjänster']):
+                        if not any(phrase in sentence_lower for phrase in unwanted_phrases[:15]):  # Check main unwanted phrases
+                            clean_lines = [sentence + '.']
+                            break
+        
+        if not clean_lines:
+            return ""
+        
+        # Join the clean lines
+        summary = ' '.join(clean_lines)
+        
+        # Final cleanup
+        summary = ' '.join(summary.split())  # Remove extra whitespace
+        
+        # Remove common prefixes that might still be there
+        prefixes = ["Sammanfattning:", "Beskrivning:", "Företaget:", "Detta företag", "Den här"]
+        for prefix in prefixes:
             if summary.startswith(prefix):
                 summary = summary[len(prefix):].strip()
         
-        # Ensure it starts with company name or capitalize first letter
+        # Ensure proper capitalization
         if summary and not summary[0].isupper():
             summary = summary[0].upper() + summary[1:]
         
-        # Remove excessive whitespace
-        summary = ' '.join(summary.split())
-        
-        # Limit length to reasonable summary size
-        if len(summary) > 500:
-            # Try to cut at sentence boundary
-            sentences = summary.split('.')
-            summary = sentences[0]
-            if len(sentences) > 1 and len(summary) < 200:
-                summary += '. ' + sentences[1]
+        # Ensure proper sentence ending
+        if summary and not summary.endswith('.'):
             summary += '.'
         
-        return summary
+        # Limit length to 3 sentences maximum
+        sentences = summary.split('.')
+        if len(sentences) > 3:
+            summary = '. '.join(sentences[:3]) + '.'
+        
+        # Final length check
+        if len(summary) > 400:
+            # Cut at word boundary
+            words = summary.split()
+            if len(words) > 50:
+                summary = ' '.join(words[:50]) + '.'
+        
+        return summary.strip()
     
     def test_connection_and_model(self) -> Dict[str, Any]:
         """Test the connection and model with a simple Swedish text"""
@@ -286,24 +383,49 @@ Använd korrekt svenska stavning och grammatik. Skriv bara sammanfattningen på 
 
 def main():
     """Test the AI summarizer"""
-    logging.basicConfig(level=logging.DEBUG)
+    logging.basicConfig(level=logging.INFO)
     
     summarizer = LocalAISummarizer()
     
-    print("Testing Local AI Summarizer...")
+    print("Testing Enhanced Local AI Summarizer...")
+    print("=" * 50)
+    print(f"Model: {summarizer.model_name}")
     print("=" * 50)
     
     test_result = summarizer.test_connection_and_model()
     
     print(f"Connection OK: {test_result['connection_ok']}")
-    print(f"Model: {test_result['model_available']}")
+    print(f"Model Available: {test_result['model_available']}")
     print(f"Test Success: {test_result['test_success']}")
     print(f"Processing Time: {test_result['processing_time']:.2f}s")
     
     if test_result['test_success']:
-        print(f"Test Summary: {test_result['test_summary']}")
+        print(f"\nGenerated Summary:\n{test_result['test_summary']}")
     else:
-        print(f"Test Error: {test_result['test_error']}")
+        print(f"\nTest Error: {test_result['test_error']}")
+        
+    # Test with problematic content similar to what caused issues
+    if test_result['connection_ok']:
+        print("\n" + "="*50)
+        print("Testing with problematic content...")
+        print("="*50)
+        
+        problematic_content = """
+        Denna webbplats använder cookies för att förbättra din upplevelse. Vi använder nödvändiga cookies
+        och statistikcookies. Acceptera alla cookies eller välj vilka du vill acceptera.
+        
+        Göteborg Stubbfräs AB erbjuder professionell stubbfräsning och trädfällning i Göteborgsområdet.
+        Vi har över 15 års erfarenhet inom branschen och använder modern utrustning.
+        
+        Kontakta oss för kostnadsfri offert. Följ oss på Facebook och Instagram.
+        © 2024 Alla rättigheter förbehållna.
+        """
+        
+        result = summarizer.summarize_business_content("Göteborg Stubbfräs AB", problematic_content)
+        if result.success:
+            print(f"Cleaned Summary: {result.summary}")
+        else:
+            print(f"Failed: {result.error_message}")
 
 
 if __name__ == "__main__":

@@ -20,10 +20,14 @@ from datetime import datetime
 import sys
 from urllib.parse import quote_plus, urljoin, urlparse
 import random
+from geocoder import SwedishGeocoder
 
 class CompanyDataEnhancer:
     def __init__(self):
         self.setup_logging()
+        
+        # Initialize geocoder
+        self.geocoder = SwedishGeocoder()
         
         # Service keywords for classification
         self.service_keywords = {
@@ -53,7 +57,9 @@ class CompanyDataEnhancer:
             'emails_found': 0,
             'phones_found': 0,
             'services_classified': 0,
-            'failed_searches': 0
+            'failed_searches': 0,
+            'addresses_geocoded': 0,
+            'geocoding_failed': 0
         }
     
     def setup_logging(self):
@@ -398,12 +404,42 @@ class CompanyDataEnhancer:
         
         return data
     
+    def geocode_company_address(self, company_row: pd.Series) -> Tuple[Optional[float], Optional[float]]:
+        """Geocode company address to get latitude and longitude coordinates."""
+        company_name = company_row['organisationsnamn_bv_ren']
+        address = str(company_row.get('gatuadress', '')).strip()
+        postal_code = str(company_row.get('postnummer', '')).strip()
+        city = str(company_row.get('postort', '')).strip()
+        
+        # Skip if insufficient address information
+        if not address or not city:
+            self.logger.debug(f"Skipping geocoding for {company_name}: insufficient address info")
+            return None, None
+        
+        try:
+            self.logger.info(f"Geocoding address for: {company_name}")
+            result = self.geocoder.geocode_address(address, postal_code, city)
+            
+            if result.success:
+                self.stats['addresses_geocoded'] += 1
+                self.logger.info(f"✅ Geocoded {company_name}: {result.latitude:.6f}, {result.longitude:.6f}")
+                return result.latitude, result.longitude
+            else:
+                self.stats['geocoding_failed'] += 1
+                self.logger.warning(f"❌ Geocoding failed for {company_name}: {result.error_message}")
+                return None, None
+                
+        except Exception as e:
+            self.stats['geocoding_failed'] += 1
+            self.logger.error(f"Error geocoding {company_name}: {e}")
+            return None, None
+    
     def enhance_company(self, company_row: pd.Series) -> Dict[str, any]:
         """Enhance a single company's data."""
         company_name = company_row['organisationsnamn_bv_ren']
-        location = company_row['postort']
-        address = company_row.get('gatuadress', '')
-        existing_description = company_row.get('verksamhetsbeskrivning', '')
+        location = str(company_row['postort'])
+        address = str(company_row.get('gatuadress', ''))
+        existing_description = str(company_row.get('verksamhetsbeskrivning', ''))
         
         self.logger.info(f"Enhancing: {company_name} in {location}")
         
@@ -417,7 +453,9 @@ class CompanyDataEnhancer:
             'offers_häckklippning': False,
             'offers_kostnadsfri_offert': False,
             'google_search_url': '',
-            'google_maps_url': ''
+            'google_maps_url': '',
+            'latitude': None,
+            'longitude': None
         }
         
         # Analyze existing description for services
@@ -448,6 +486,12 @@ class CompanyDataEnhancer:
                 # Set to True if found in either description OR website
                 enhancement[f'offers_{service}'] = enhancement[f'offers_{service}'] or found
         
+        # Geocode company address
+        latitude, longitude = self.geocode_company_address(company_row)
+        if latitude is not None and longitude is not None:
+            enhancement['latitude'] = latitude
+            enhancement['longitude'] = longitude
+        
         # Generate helper URLs for manual research
         enhancement['google_search_url'] = self.generate_google_search_url(company_name, location)
         enhancement['google_maps_url'] = self.generate_google_maps_url(company_name, address, location)
@@ -466,7 +510,7 @@ class CompanyDataEnhancer:
         self.logger.info(f"Loading data from {input_file}")
         
         try:
-            df = pd.read_csv(input_file)
+            df = pd.read_csv(input_file, dtype={'phones': str})
             self.logger.info(f"Loaded {len(df)} companies")
         except Exception as e:
             self.logger.error(f"Error loading file: {e}")
@@ -476,12 +520,14 @@ class CompanyDataEnhancer:
         enhancement_columns = [
             'website', 'emails', 'phones',
             'offers_trädfällning', 'offers_stubbfräsning', 'offers_beskärning', 'offers_häckklippning', 'offers_kostnadsfri_offert',
-            'google_search_url', 'google_maps_url'
+            'google_search_url', 'google_maps_url', 'latitude', 'longitude'
         ]
         
         for col in enhancement_columns:
             if col.startswith('offers_'):
                 df[col] = False
+            elif col in ['latitude', 'longitude']:
+                df[col] = None
             else:
                 df[col] = ''
         
@@ -514,9 +560,10 @@ class CompanyDataEnhancer:
             self.logger.warning("No data to export")
             return
         
-        # Create output directory
-        output_dir = Path('./Cities_enhanced')
-        output_dir.mkdir(exist_ok=True)
+        # Create output directory inside data/processed
+        base_dir = Path(__file__).parent.parent
+        output_dir = base_dir / "data" / "processed" / "Cities_enhanced"
+        output_dir.mkdir(parents=True, exist_ok=True)
         
         # Generate output filename
         original_name = Path(original_filename).stem
@@ -541,24 +588,117 @@ class CompanyDataEnhancer:
         print(f"Websites found: {self.stats['websites_found']}")
         print(f"Emails found: {self.stats['emails_found']}")
         print(f"Phone numbers found: {self.stats['phones_found']}")
+        print(f"Addresses geocoded: {self.stats['addresses_geocoded']}")
+        print(f"Geocoding failed: {self.stats['geocoding_failed']}")
         print(f"Companies with classified services: {self.stats['services_classified']}")
         print(f"Failed searches: {self.stats['failed_searches']}")
         
         if self.stats['companies_processed'] > 0:
             success_rate = ((self.stats['companies_processed'] - self.stats['failed_searches']) / self.stats['companies_processed']) * 100
             print(f"Success rate: {success_rate:.1f}%")
+            
+            total_geocoding_attempts = self.stats['addresses_geocoded'] + self.stats['geocoding_failed']
+            if total_geocoding_attempts > 0:
+                geocoding_success_rate = (self.stats['addresses_geocoded'] / total_geocoding_attempts) * 100
+                print(f"Geocoding success rate: {geocoding_success_rate:.1f}%")
         
         print(f"Enhanced data saved to: {output_file}")
         print("="*70)
 
+def process_all_cities():
+    """Process all cities from the Cities directory."""
+    enhancer = CompanyDataEnhancer()
+    
+    # Set up paths
+    base_dir = Path(__file__).parent.parent
+    cities_dir = base_dir / "data" / "processed" / "Cities"
+    
+    if not cities_dir.exists():
+        print(f"Error: Cities directory not found at {cities_dir}")
+        return
+    
+    # Find all CSV files
+    csv_files = list(cities_dir.glob("*.csv"))
+    if not csv_files:
+        print(f"No CSV files found in {cities_dir}")
+        return
+    
+    print(f"Found {len(csv_files)} cities to process")
+    
+    processed = 0
+    failed = 0
+    
+    for i, csv_file in enumerate(csv_files, 1):
+        try:
+            print(f"\n{'='*70}")
+            print(f"Processing {i}/{len(csv_files)}: {csv_file.name}")
+            print(f"{'='*70}")
+            
+            # Enhance the dataset
+            enhanced_df = enhancer.enhance_dataset(str(csv_file))
+            
+            # Export results
+            enhancer.export_enhanced_data(enhanced_df, str(csv_file))
+            
+            processed += 1
+            print(f"✅ Successfully processed {csv_file.name}")
+            
+        except KeyboardInterrupt:
+            print(f"\n❌ Processing interrupted by user at {csv_file.name}")
+            break
+        except Exception as e:
+            print(f"❌ Failed to process {csv_file.name}: {e}")
+            failed += 1
+            continue
+    
+    print(f"\n{'='*70}")
+    print("BATCH PROCESSING COMPLETE")
+    print(f"{'='*70}")
+    print(f"Total files: {len(csv_files)}")
+    print(f"Successfully processed: {processed}")
+    print(f"Failed: {failed}")
+    print(f"{'='*70}")
+
 def main():
     """Main function."""
-    if len(sys.argv) != 2:
-        print("Usage: python enhance_company_data.py <input_csv_file>")
-        print("Example: python enhance_company_data.py Cities/048_Alingsås_4_companies_20240123_143022.csv")
+    if len(sys.argv) == 1:
+        # No arguments - show usage
+        print("Usage:")
+        print("  python enhance_company_data.py <input_csv_file>     # Process single city")
+        print("  python enhance_company_data.py --all               # Process all cities")
+        print("")
+        print("Examples:")
+        print("  python enhance_company_data.py data/processed/Cities/037_SOLNA_8_companies_20250806_181538.csv")
+        print("  python enhance_company_data.py --all")
         sys.exit(1)
     
+    if len(sys.argv) == 2 and sys.argv[1] == "--all":
+        # Process all cities
+        try:
+            process_all_cities()
+        except KeyboardInterrupt:
+            print("\nBatch processing interrupted by user")
+        except Exception as e:
+            print(f"Batch processing failed: {e}")
+        return
+    
+    if len(sys.argv) != 2:
+        print("Error: Invalid number of arguments")
+        print("Use --help for usage information")
+        sys.exit(1)
+    
+    # Single file processing
     input_file = sys.argv[1]
+    
+    if input_file in ['--help', '-h']:
+        print("Usage:")
+        print("  python enhance_company_data.py <input_csv_file>     # Process single city")
+        print("  python enhance_company_data.py --all               # Process all cities")
+        print("")
+        print("Examples:")
+        print("  python enhance_company_data.py data/processed/Cities/037_SOLNA_8_companies_20250806_181538.csv")
+        print("  python enhance_company_data.py --all")
+        return
     
     if not Path(input_file).exists():
         print(f"Error: File {input_file} not found")
