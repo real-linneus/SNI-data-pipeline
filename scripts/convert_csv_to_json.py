@@ -30,6 +30,19 @@ def clean_city_name(city_name: str) -> str:
     cleaned = cleaned.replace('ï¿½', 'Ä').replace('ï¿½', 'Ö')
     return cleaned.strip()
 
+def clean_summary(summary_value) -> str:
+    """Clean business summary, handling nan values and empty strings."""
+    if pd.isna(summary_value) or summary_value is None:
+        return ''
+    
+    summary_str = str(summary_value).strip()
+    
+    # Handle common "nan" representations
+    if summary_str.lower() in ['nan', 'null', 'none', '']:
+        return ''
+    
+    return summary_str
+
 def parse_services(row: pd.Series) -> Dict[str, bool]:
     """Parse service offerings from boolean columns."""
     services = {
@@ -43,7 +56,7 @@ def parse_services(row: pd.Series) -> Dict[str, bool]:
     return services
 
 def parse_contact_info(row: pd.Series) -> Dict[str, Any]:
-    """Parse contact information."""
+    """Parse contact information (excluding phone numbers for GDPR compliance)."""
     contact = {}
     
     # Parse emails
@@ -64,14 +77,8 @@ def parse_contact_info(row: pd.Series) -> Dict[str, Any]:
     
     contact['emails'] = emails
     
-    # Parse phones
-    phones = []
-    if pd.notna(row.get('phones')):
-        phone_str = str(row['phones']).strip()
-        if phone_str:
-            phones = [phone.strip() for phone in phone_str.split(';') if phone.strip()]
-    
-    contact['phones'] = phones
+    # Phone numbers excluded for GDPR compliance - we cannot verify if they're personal or business
+    # contact['phones'] = []  # Explicitly excluded
     
     # Website
     contact['website'] = str(row.get('website', '')).strip() if pd.notna(row.get('website')) else ''
@@ -132,7 +139,7 @@ def convert_company_row(row: pd.Series) -> Dict[str, Any]:
             'has_exact_location': latitude is not None and longitude is not None
         },
         'description': str(row.get('verksamhetsbeskrivning', '')).strip(),
-        'summary': str(row.get('business_summary', '')).strip(),
+        'summary': clean_summary(row.get('business_summary', '')),
         'services': parse_services(row),
         'contact': parse_contact_info(row),
         'urls': {
@@ -140,8 +147,8 @@ def convert_company_row(row: pd.Series) -> Dict[str, Any]:
             'google_maps': generate_google_maps_search_url(street, postal_code, city)
         },
         'ai_info': {
-            'model_used': str(row.get('ai_model_used', '')).strip(),
-            'content_source': str(row.get('content_source', '')).strip()
+            'model_used': clean_summary(row.get('ai_model_used', '')),
+            'content_source': clean_summary(row.get('content_source', ''))
         }
     }
     
@@ -242,6 +249,10 @@ def convert_csv_to_json(csv_file_path: str, output_dir: str = "website_data") ->
             company = convert_company_row(row)
             all_companies.append(company)
         
+        # Sort companies: those with AI summaries first, those without at the bottom
+        all_companies.sort(key=lambda c: (not c['summary'], c['name'].lower()))
+        logger.info(f"Sorted companies: {sum(1 for c in all_companies if c['summary'])} with summaries, {sum(1 for c in all_companies if not c['summary'])} without")
+        
         # Separate companies with exact coordinates for map display
         companies_with_coordinates = [c for c in all_companies if c['coordinates']['has_exact_location']]
         
@@ -263,8 +274,7 @@ def convert_csv_to_json(csv_file_path: str, output_dir: str = "website_data") ->
                 },
                 'contact_info': {
                     'with_website': sum(1 for c in all_companies if c['contact']['website']),
-                    'with_email': sum(1 for c in all_companies if c['contact']['emails']),
-                    'with_phone': sum(1 for c in all_companies if c['contact']['phones'])
+                    'with_email': sum(1 for c in all_companies if c['contact']['emails'])
                 },
                 'location_info': {
                     'with_exact_coordinates': len(companies_with_coordinates),

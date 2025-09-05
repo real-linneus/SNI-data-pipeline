@@ -181,117 +181,261 @@ class CompanyWebsiteAnalyzer:
         delay = base_delay + random.uniform(0.1, 0.3)
         time.sleep(delay)
     
-    def extract_emails(self, text: str, website_url: str = '') -> List[str]:
-        """Extract email addresses from text with improved filtering."""
+    def extract_emails(self, text: str, website_url: str = '', company_name: str = '') -> List[str]:
+        """Extract GDPR-compliant business email addresses - STRICT whitelist approach."""
         # Pre-process text to separate concatenated contact info
         text = self.preprocess_contact_text(text)
         
-        # Multiple email patterns to catch different formats
-        email_patterns = [
-            # Standard email pattern with Swedish characters support
-            r'\b[A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6}\b',
-            # Email in quotes or parentheses
-            r'["\']([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})["\']',
-            # Email after "mailto:" or "email:" 
-            r'(?:mailto:|email:)\s*([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})',
-            # Email at end of line or before line break or pipe
-            r'([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})(?:\s*$|\s*\n|\s*\||,|\s)',
-            # Email with href attribute (HTML)
-            r'href=["\']mailto:([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})["\']',
-            # Email in contact forms or text after keywords
-            r'(?:contact|kontakt|email|mail|e-post)[\s:]*([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})',
-            # Email with various separators before/after
-            r'(?:^|\s|,|;|\|)([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})(?:$|\s|,|;|\|)',
-            # Less restrictive pattern for edge cases
-            r'([A-Za-z]+\.[A-Za-z]+@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{2,6})',  # firstname.lastname@domain
-            
-            # ENHANCED: Domain-based patterns (extract domain from company website and look for emails using that domain)
-            # Popular email service patterns (more specific)
-            r'([A-Za-z][A-Za-z0-9._%+-]*@gmail\.com)\b',
-            r'([A-Za-z][A-Za-z0-9._%+-]*@hotmail\.com)\b',
-            r'([A-Za-z][A-Za-z0-9._%+-]*@outlook\.com)\b',
-            r'([A-Za-z][A-Za-z0-9._%+-]*@yahoo\.com)\b',
-            r'([A-Za-z][A-Za-z0-9._%+-]*@live\.se)\b',
-            r'([A-Za-z][A-Za-z0-9._%+-]*@telia\.com)\b',
+        # STRICT whitelist of allowed email prefixes (before @)
+        allowed_prefixes = [
+            # Generic business emails
+            'info', 'kontakt', 'contact', 'mail', 'email', 'hej', 'hello',
+            # Service-related
+            'offert', 'beställning', 'order', 'booking', 'bokning',
+            'kundservice', 'support', 'service', 'hjälp', 'help',
+            # Administrative
+            'admin', 'administration', 'office', 'kontor',
+            'reception', 'reception', 'mottagning',
+            # Sales & business
+            'försäljning', 'sales', 'sälj', 'business', 'företag', 'foretag',
+            'kund', 'customer', 'kundtjänst',
+            # Communication
+            'kommunikation', 'communication', 'press', 'media',
+            # Work-related generic terms
+            'arbete', 'work', 'jobb', 'tjänst', 'tjänster', 'services'
         ]
         
-        all_emails = []
-        for pattern in email_patterns:
-            matches = re.findall(pattern, text, re.IGNORECASE | re.MULTILINE)
-            all_emails.extend(matches)
+        # Add company name parts to allowed prefixes if provided
+        company_prefixes = []
+        if company_name:
+            # Extract company name parts (words longer than 2 characters)
+            company_parts = re.findall(r'[A-Za-z]{3,}', company_name.lower())
+            # Filter out common words that could be personal names AND Swedish first names
+            exclude_words = {
+                'ab', 'aktiebolag', 'och', 'for', 'the', 'and', 'eller', 'med',
+                # Swedish first names that might appear in company names
+                'anders', 'erik', 'johan', 'lars', 'nils', 'per', 'jan', 'peter', 
+                'mikael', 'thomas', 'daniel', 'marcus', 'oscar', 'alexander', 'gustav', 
+                'karl', 'magnus', 'viktor', 'anton', 'felix', 'emil', 'oliver', 'william', 
+                'hugo', 'isak', 'elias', 'adam', 'liam', 'noah', 'lucas', 'alfred', 
+                'ludvig', 'leon', 'albin', 'axel', 'david', 'oskar', 'jorg'
+            }
+            company_prefixes = [part for part in company_parts if part not in exclude_words]
         
-        # ENHANCED: Domain-based email search - if we have a website URL, look for emails using that domain
+        # Combine all allowed prefixes
+        all_allowed_prefixes = allowed_prefixes + company_prefixes
+        
+        # Extract emails using STRICT whitelist approach
+        all_emails = []
+        
+        # Create pattern for allowed prefixes only
+        allowed_pattern = '|'.join(re.escape(prefix) for prefix in all_allowed_prefixes)
+        
+        # Pattern 1: Direct match of allowed prefixes with any domain  
+        pattern1 = rf'\b(?:{allowed_pattern})@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{{2,6}}\b'
+        matches1 = re.findall(pattern1, text, re.IGNORECASE | re.MULTILINE)
+        all_emails.extend(matches1)
+        
+        # Pattern 2: If we have company website, also look for any email from that domain
+        company_domain_emails = []
         if website_url:
             try:
                 from urllib.parse import urlparse
                 parsed_url = urlparse(website_url)
                 domain = parsed_url.netloc.lower()
                 
-                # Remove common prefixes and handle internationalized domain names
                 if domain.startswith('www.'):
                     domain = domain[4:]
-                if domain.startswith('xn--'):
-                    # Handle punycode domains - keep the original form for email matching
-                    pass
                 
                 if domain and '.' in domain:
-                    # Look for emails specifically using this domain
-                    domain_pattern = rf'([A-Za-z][A-Za-z0-9._%+-]*@{re.escape(domain)})\b'
+                    # Look for allowed prefixes + company domain specifically
+                    escaped_domain = re.escape(domain)
+                    domain_pattern = rf'\b(?:{allowed_pattern})@{escaped_domain}\b'
                     domain_matches = re.findall(domain_pattern, text, re.IGNORECASE)
-                    all_emails.extend(domain_matches)
+                    company_domain_emails.extend(domain_matches)
                     
-                    # Also look for variations without 'www.' if the domain has it
-                    if domain.startswith('www.'):
-                        base_domain = domain[4:]
-                        base_domain_pattern = rf'([A-Za-z][A-Za-z0-9._%+-]*@{re.escape(base_domain)})\b'
-                        base_matches = re.findall(base_domain_pattern, text, re.IGNORECASE)
-                        all_emails.extend(base_matches)
-                        
+                    # Also look for general pattern: any email from company domain
+                    # but we'll validate the prefix later
+                    general_domain_pattern = rf'\b[A-Za-z][A-Za-z0-9._-]*@{escaped_domain}\b'
+                    general_matches = re.findall(general_domain_pattern, text, re.IGNORECASE)
+                    company_domain_emails.extend(general_matches)
+                    
             except Exception:
-                # If domain parsing fails, continue with standard patterns
                 pass
         
-        # Enhanced filtering
-        filtered_emails = []
-        exclude_patterns = ['noreply', 'no-reply', 'donotreply', 'test', 'example', 'admin@example']
+        all_emails.extend(company_domain_emails)
         
-        # Common TLDs for Swedish businesses (removed .co to fix .com truncation)
+        # Pattern 3: Contextual emails - but still must match allowed prefixes
+        contextual_patterns = [
+            rf'(?:kontakt|contact|email|mail|e-post|skicka)[\s:]+(?:{allowed_pattern})@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{{2,6}}',
+            rf'(?:mailto:)(?:{allowed_pattern})@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{{2,6}}',
+            rf'href=["\']mailto:(?:{allowed_pattern})@[A-Za-z0-9åäöÅÄÖ.-]+\.[A-Za-z]{{2,6}}["\']'
+        ]
+        
+        for pattern in contextual_patterns:
+            matches = re.findall(pattern, text, re.IGNORECASE | re.MULTILINE)
+            all_emails.extend(matches)
+        
+        # Pattern 4: Contextual emails from company domain (broader context)
+        if website_url:
+            try:
+                from urllib.parse import urlparse
+                parsed_url = urlparse(website_url)
+                domain = parsed_url.netloc.lower()
+                
+                if domain.startswith('www.'):
+                    domain = domain[4:]
+                
+                if domain and '.' in domain:
+                    escaped_domain = re.escape(domain)
+                    contextual_domain_patterns = [
+                        rf'(?:kontakt|contact|email|mail|e-post|skicka)[\s:]+[A-Za-z][A-Za-z0-9._-]*@{escaped_domain}\b',
+                        rf'(?:mailto:)[A-Za-z][A-Za-z0-9._-]*@{escaped_domain}\b',
+                        rf'href=["\']mailto:[A-Za-z][A-Za-z0-9._-]*@{escaped_domain}["\']'
+                    ]
+                    
+                    for pattern in contextual_domain_patterns:
+                        matches = re.findall(pattern, text, re.IGNORECASE | re.MULTILINE)
+                        all_emails.extend(matches)
+                        
+            except Exception:
+                pass
+        
+        # Filter and validate emails
+        filtered_emails = []
+        exclude_patterns = ['noreply', 'no-reply', 'donotreply', 'test', 'example', 'spam']
         valid_tlds = ['.se', '.nu', '.com', '.net', '.org', '.info', '.biz', '.eu']
         
         for email in all_emails:
             email_lower = email.lower().strip()
             
-            # Skip emails that start with numbers (like "42info@domain.com")
+            # Clean email - remove any prefix text like "e-post:"
+            email_clean = re.sub(r'^[^a-z]*([a-z][a-z0-9._-]*@[a-z0-9.-]+\.[a-z]{2,6}).*$', r'\1', email_lower)
+            if email_clean != email_lower:
+                email_lower = email_clean
+            
+            # Skip emails that start with numbers
             if re.match(r'^\d+', email_lower):
                 continue
             
-            # Handle weird suffixes appended (like "domain.seskicka") but preserve full .com
-            # Look for valid emails that may have junk appended
+            # Clean up emails with suffixes appended
             if re.search(r'\.(se|nu|com|net|org|info|biz|eu)[a-z]+$', email_lower):
-                # Extract the valid part - include .com fully
                 match = re.search(r'^([A-Za-z][A-Za-z0-9._%+-]*@[A-Za-z0-9åäöÅÄÖ.-]+\.(?:se|nu|com|net|org|info|biz|eu))', email_lower)
                 if match:
                     email_lower = match.group(1)
                 else:
                     continue
             
-            # Ensure email ends with a valid TLD
+            # Ensure valid TLD
             if not any(email_lower.endswith(tld) for tld in valid_tlds):
                 continue
             
-            # Skip obvious invalid emails
-            if not any(pattern in email_lower for pattern in exclude_patterns):
+            # Skip excluded patterns
+            if any(pattern in email_lower for pattern in exclude_patterns):
+                continue
+            
+            # FINAL VALIDATION: Check if email is acceptable
+            local_part = email_lower.split('@')[0]
+            domain_part = email_lower.split('@')[1]
+            
+            # Get company domain for comparison
+            company_domain = None
+            if website_url:
+                try:
+                    from urllib.parse import urlparse
+                    parsed_url = urlparse(website_url)
+                    company_domain = parsed_url.netloc.lower()
+                    if company_domain.startswith('www.'):
+                        company_domain = company_domain[4:]
+                except Exception:
+                    pass
+            
+            # Accept email if:
+            # 1. Prefix is in our whitelist (any domain), OR
+            # 2. Email is from company domain and passes basic checks
+            prefix_in_whitelist = local_part.lower() in [prefix.lower() for prefix in all_allowed_prefixes]
+            
+            from_company_domain = company_domain and domain_part.lower() == company_domain.lower()
+            
+            # For company domain emails that aren't in whitelist, check for personal names (GDPR)
+            if from_company_domain and not prefix_in_whitelist:
+                # Must not look like personal name
+                personal_name_patterns = [
+                    r'^[a-z]+\.[a-z]+$',  # firstname.lastname
+                    r'^[a-z]{2,10}\d{2,4}$',  # name with birth year
+                    # Common Swedish first names (expanded list)
+                    r'^(anders|erik|johan|lars|nils|per|jan|peter|mikael|thomas|daniel|marcus|oscar|alexander|gustav|karl|magnus|viktor|anton|felix|emil|oliver|william|hugo|isak|elias|adam|liam|noah|lucas|alfred|ludvig|leon|albin|axel|sigrid|anna|maria|margareta|elisabeth|eva|birgitta|kristina|helena|marie|ingrid|linnea|emma|julia|elin|ida|alice|amanda|isabella|sara|ellen|astrid|ebba|wilma|maja|klara|lisa|olivia|alva|agnes|alma|elsa|stella|clara|lilly|david|oskar|jorg|joerg|andreas|mattias|patrik|stefan|christer|robert|martin|jonas|christian|henrik)$'
+                ]
+                
+                # Skip if looks like personal name
+                if any(re.match(pattern, local_part.lower()) for pattern in personal_name_patterns):
+                    continue
+            
+            # Accept if either condition is met
+            if prefix_in_whitelist or from_company_domain:
                 filtered_emails.append(email_lower)
         
         return list(set(filtered_emails))  # Remove duplicates
+    
+    def final_email_filter(self, emails: List[str]) -> List[str]:
+        """STRICT final filter - only allow emails with approved prefixes before CSV writing."""
+        # Define the exact same whitelist as in extract_emails
+        approved_prefixes = [
+            # Generic business emails
+            'info', 'kontakt', 'contact', 'mail', 'email', 'hej', 'hello',
+            # Service-related
+            'offert', 'beställning', 'order', 'booking', 'bokning',
+            'kundservice', 'support', 'service', 'hjälp', 'help',
+            # Administrative
+            'admin', 'administration', 'office', 'kontor',
+            'reception', 'mottagning',
+            # Sales & business
+            'försäljning', 'sales', 'sälj', 'business', 'företag', 'foretag',
+            'kund', 'customer', 'kundtjänst',
+            # Communication
+            'kommunikation', 'communication', 'press', 'media',
+            # Work-related generic terms
+            'arbete', 'work', 'jobb', 'tjänst', 'tjänster', 'services'
+        ]
+        
+        final_approved = []
+        
+        for email in emails:
+            if not email or not isinstance(email, str):
+                continue
+                
+            # Clean email - remove any artifacts
+            email_clean = email.lower().strip()
+            
+            # Remove any remaining "e-post:" prefixes or similar artifacts
+            email_clean = re.sub(r'^[^a-z]*([a-z][a-z0-9._-]*@[a-z0-9.-]+\.[a-z]{2,6}).*$', r'\1', email_clean)
+            
+            # Remove quotes, semicolons, and extra whitespace
+            email_clean = re.sub(r'[";\']\s*', '', email_clean).strip()
+            
+            # Validate email format
+            if not re.match(r'^[a-z][a-z0-9._-]*@[a-z0-9.-]+\.[a-z]{2,6}$', email_clean):
+                continue
+            
+            # Extract local part (before @)
+            local_part = email_clean.split('@')[0].lower()
+            
+            # STRICT CHECK: Local part must exactly match one of our approved prefixes
+            if local_part in [prefix.lower() for prefix in approved_prefixes]:
+                final_approved.append(email_clean)
+            else:
+                self.logger.debug(f"FINAL FILTER REJECTED: '{email_clean}' - local part '{local_part}' not in approved prefixes")
+        
+        self.logger.info(f"Final email filter: {len(emails)} -> {len(final_approved)} emails")
+        return final_approved
     
     def preprocess_contact_text(self, text: str) -> str:
         """Preprocess text to separate concatenated contact information."""
         # Replace common concatenation patterns with spaces
         patterns = [
-            # FIXED: More specific patterns for Swedish contact info concatenation
-            # Pattern to handle "e-post" or "email" stuck to email addresses
-            # Look for "e-post" followed immediately by an email (no space)
+            # Remove "e-post:" prefix from emails
+            (r'\be-?post\s*:\s*([a-z][a-z0-9._-]*@[a-z0-9.-]+\.[a-z]{2,6})', r'\1'),
+            # Handle other concatenations
             (r'(e-?post)([a-z]+@[a-z0-9.-]+\.[a-z]{2,6})', r'\1 \2'),
             
             # telefon + phone number + e-post + email (like "telefon0706-860895e-postcarlgugis@gmail.com")
@@ -657,7 +801,7 @@ class CompanyWebsiteAnalyzer:
             all_content = text_content
             
             # Extract contact information from main page
-            emails = self.extract_emails(text_content, url)
+            emails = self.extract_emails(text_content, url, company_name)
             phones = self.extract_phone_numbers(text_content)
             
             # Look for contact pages
@@ -672,7 +816,7 @@ class CompanyWebsiteAnalyzer:
                         contact_soup = BeautifulSoup(contact_response.content, 'html.parser')
                         contact_text = contact_soup.get_text()
                         
-                        emails.extend(self.extract_emails(contact_text, contact_url))
+                        emails.extend(self.extract_emails(contact_text, contact_url, company_name))
                         phones.extend(self.extract_phone_numbers(contact_text))
                         text_content += ' ' + contact_text
                         all_content += ' ' + contact_text
@@ -796,8 +940,11 @@ class CompanyWebsiteAnalyzer:
                 
                 # Store contact information
                 if website_data['emails']:
-                    analysis['emails'] = '; '.join(website_data['emails'][:3])  # Limit to 3 emails
-                    self.stats['emails_found'] += 1
+                    # FINAL STRICT FILTER: Only allow emails with approved prefixes
+                    filtered_final_emails = self.final_email_filter(website_data['emails'])
+                    if filtered_final_emails:
+                        analysis['emails'] = '; '.join(filtered_final_emails[:3])  # Limit to 3 emails
+                        self.stats['emails_found'] += 1
                 
                 if website_data['phones']:
                     # Ensure phones are strings and join them
